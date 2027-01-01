@@ -25,3 +25,38 @@ jobs:
         with:
           name: pocket-blood-apk
           path: apps/android-blood/build/pocket-blood.apk
+
+  # Launch check only. The emulator translates arm64, so timings from it mean nothing.
+  emulator:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pocket-blood-apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: |
+            mkdir -p shots
+            adb install pocket-blood.apk
+            adb logcat -c
+            adb shell am start -W -n com.example.pocket.blood/android.app.NativeActivity
+            sleep 15
+            adb exec-out screencap -p > shots/1-launch.png
+            adb logcat -d > shots/logcat.txt
+            adb shell pidof com.example.pocket.blood || echo "APP NOT RUNNING"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pocket-blood-emulator
+          path: shots/
