@@ -1,0 +1,4 @@
+### Blood iOS sizes (unsigned, arm64 only, before App Store processing)
+Executable: 1356904 bytes
+Pocket.app files: 1357668 bytes
+Zipped as an IPA: 687290 bytes

@@ -1,0 +1,2 @@
+POCKET_READY
+com.example.pocket.blood: 9795
