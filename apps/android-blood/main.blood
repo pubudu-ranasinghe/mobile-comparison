@@ -34,6 +34,8 @@ enum Msg {
     SwipeCancel
     Remove(u64)
     TitleDown
+    FabDown
+    FabUp(bool)
     TitleUp
     LongPress(u64)
 }
@@ -72,6 +74,7 @@ struct Model {
     next_id: u64 = 1u64
     dirty: bool = false
     ready: bool = false
+    fab_down: bool = false
 }
 
 struct State {
@@ -83,7 +86,7 @@ fn empty_list() -> ui.VList { ui.VList.from(1u64, 0u64, [], [], 1.0, 200.0) }
 
 fn item_height(m: Model, item: Item) -> f32 {
     match item {
-        .Top => m.inset_top + 260.0
+        .Top => m.inset_top + 272.0
         .Day(_) => 49.0
         .Row(_) => 64.0
         .Tail => 96.0 + m.inset_bottom
@@ -208,6 +211,15 @@ fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             m.swipe_id = 0u64
             layout(mut m)
         }
+        .FabDown => m.fab_down = true
+        .FabUp(open) => {
+            m.fab_down = false
+            if open {
+                m.sheet = true
+                m.amount = 0u64
+                m.cat = 0u64
+            }
+        }
         .TitleDown => {
             m.press += 1u64
             cmds.after(std.time.millis(500), Msg.LongPress(m.press))
@@ -276,7 +288,7 @@ fn tile(
 
 fn draw_top(m: Model, c: Colors, mut v: ui.View<Msg>) {
     let pad = ui.Insets { left: 20.0, top: m.inset_top + 16.0, right: 20.0, bottom: 0.0 }
-    v.col("top", ui.Box { h: .Fixed(m.inset_top + 260.0), pad: pad, gap: 4.0 }) { mut v =>
+    v.col("top", ui.Box { h: .Fixed(m.inset_top + 272.0), pad: pad, gap: 4.0 }) { mut v =>
         label(mut v, "title", "Pocket", 28.0, ui.FACE_BOLD, c.text)
         v.on_drag { (e: ui.DragEvent) -> Option<Msg> =>
             match e.kind {
@@ -297,6 +309,7 @@ fn draw_top(m: Model, c: Colors, mut v: ui.View<Msg>) {
         let shown = v.spring("total", if m.grow { total.to_f32() } else { 0.0 }, SPRING)
         label(mut v, "total", core.money(std.f32.round(std.num.max<f32>(shown, 0.0)).to_u64()), 40.0, ui.FACE_BOLD, c.text)
         let bar = std.num.max<f32>((m.width - 40.0 - 48.0) / 7.0, 1.0)
+        v.spacer("overchart", .Fill, .Fixed(8.0))
         v.row("chart", ui.Box { h: .Fixed(120.0), gap: 8.0 }) { mut v =>
             for i in 0u64..m.week.len() {
                 v.col_ix(i, ui.Box { w: .Fixed(bar), h: .Fixed(120.0), align: .Center }) { mut v =>
@@ -436,9 +449,20 @@ fn draw(m: Model, mut v: ui.View<Msg>) {
             }
             let pad = ui.Insets { left: 0.0, top: 0.0, right: 20.0, bottom: 20.0 + m.inset_bottom }
             v.col("fablayer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: pad }) { mut v =>
-                let fab = ui.Style { bg: .Some(c.accent), radius: 28.0, pressed_opacity: .Some(0.8) }
+                let size = v.spring("press", if m.fab_down { 0.92 } else { 1.0 }, SPRING)
+                let fab = ui.Style { bg: .Some(c.accent), radius: 28.0, scale: size }
                 tile(mut v, "fab", "+", .Fixed(56.0), 56.0, 30.0, ui.FACE_REGULAR, hex(0xFFFFFFu32), fab)
-                v.on_click(Msg.Open)
+                // A drag handler sees the press as well as the release, which a click does not.
+                v.on_drag { (e: ui.DragEvent) -> Option<Msg> =>
+                    match e.kind {
+                        .Start => .Some(Msg.FabDown)
+                        .End => .Some(Msg.FabUp(
+                            e.x >= e.rect.x && e.x <= e.rect.x + e.rect.w && e.y >= e.rect.y && e.y <= e.rect.y + e.rect.h,
+                        ))
+                        .Cancel => .Some(Msg.FabUp(false))
+                        .Move => .None
+                    }
+                }
             }
             let p = v.spring("sheet", if m.sheet { 1.0 } else { 0.0 }, SPRING)
             if p > 0.002 { draw_sheet(m, c, p, mut v) }

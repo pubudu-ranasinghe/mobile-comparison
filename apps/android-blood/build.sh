@@ -37,3 +37,4 @@ javac -nowarn --release 17 -classpath "$jar" -d build/classes \
 "$bt"/apksigner sign --ks build/debug.keystore --ks-pass pass:android \
     --out build/pocket-blood.apk build/aligned.apk
 ls -l "$so" build/pocket-blood.apk
+echo "download size (signed APK, gzip -9): $(gzip -9c build/pocket-blood.apk | wc -c) bytes"

@@ -21,7 +21,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        view = new BloodView(this);
+        view = new BloodView(this, BloodView.Blending.SRGB);
         view.setId(1);
         view.setDarkStatusBarIcons(!dark());
         setContentView(view);
