@@ -18,6 +18,9 @@ kill "$launcher" 2>/dev/null
 cat shots/console.txt
 (cd shots && "$HOME/.maestro/bin/maestro" --device "$id" test ../flow.yaml)
 drive=$?
+# Maestro may save takeScreenshot files next to the flow or in its own folder.
+find . "$HOME/.maestro" -name '[1-7]-*.png' -not -path './shots/*' -exec cp {} shots/ \;
+ls shots
 xcrun simctl ui "$id" appearance dark
 xcrun simctl terminate "$id" com.example.pocket.blood
 xcrun simctl launch "$id" com.example.pocket.blood
