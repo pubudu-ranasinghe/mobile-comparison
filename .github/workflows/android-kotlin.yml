@@ -71,6 +71,13 @@ jobs:
           profile: pixel_7
           working-directory: apps/android-kotlin
           script: ./smoke.sh build/smoke
+      # Cloud sessions can read job logs but not artifact storage, so print the screenshots too.
+      - name: Print screenshots
+        run: |
+          montage -geometry 360x+8+0 -tile 2x build/smoke/light.png build/smoke/dark.png -strip -colors 128 /tmp/both.png
+          echo '::group::screenshots-base64'
+          base64 -w 2000 /tmp/both.png
+          echo '::endgroup::'
       - uses: actions/upload-artifact@v6
         if: always()
         with:
