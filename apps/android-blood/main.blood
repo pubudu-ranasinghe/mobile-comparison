@@ -1,6 +1,15 @@
 /// Pocket on Blood's own UI library, hosted by Blood's Java `BloodView`.
 namespace pocket
 
+/// libc file calls. An exported function can only name `extern service`s, so `std.sys.Fs` is out.
+extern service Files {
+    fn open(@ptr path: [u8], flags: i32) -> i32 = "open"
+    fn creat(@ptr path: [u8], mode: u32) -> i32 = "creat"
+    fn read(fd: i32, mut buf: [u8]) -> i64 = "read"
+    fn write(fd: i32, buf: [u8]) -> i64 = "write"
+    fn close(fd: i32) -> i32 = "close"
+    fn rename(@ptr from: [u8], @ptr to: [u8]) -> i32 = "rename"
+}
 extern service Bridge { fn register(vm: u64) -> i32 = "blood_android_register_view"; }
 extern service Log { fn write(prio: i32, tag: std.ffi.CStr, msg: std.ffi.CStr) -> i32 = "__android_log_write"; }
 
@@ -441,23 +450,42 @@ fn draw(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
-fn read_file(path: str) -> Option<str> needs { std.sys.FsSys } {
-    provide { std.sys.SystemFs } {
-        let text = std.sys.Fs.read_text(path) catch { _ => return .None }
-        .Some(move text)
+fn c_path(path: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(path)
+    bytes.push(0u8)
+    bytes
+}
+
+fn read_file(path: str) -> Option<str> needs { Files } {
+    let name = c_path(path)
+    let fd = Files.open(name.view_of(), 0i32)
+    if fd < 0i32 { return .None }
+    let all: Vec<u8> = []
+    let chunk: Vec<u8> = Vec.filled(65536u64, 0u8)
+    loop {
+        let got = Files.read(fd, mut chunk.items.slice_mut(0u64, 65536u64))
+        if got <= 0i64 { break () }
+        for i in 0u64..got.to_u64() { all.push(chunk[i]) }
     }
+    let _ = Files.close(fd)
+    let text = std.text.from_utf8_slice(all.view_of()) catch { _ => return .None }
+    .Some(move text)
 }
 
 /// Temp file then rename, so a crash never leaves half a file. Runs on BloodView's render thread.
-fn write_file(dir: str, text: str) needs { std.sys.FsSys } {
-    provide { std.sys.SystemFs } {
-        let tmp = "$dir/pocket.json.tmp"
-        std.sys.write_text(tmp.clone(), text) catch { _ => return }
-        std.sys.Fs.rename(tmp, "$dir/pocket.json") catch { _ => return }
-    }
+fn write_file(dir: str, text: str) needs { Files } {
+    let tmp = c_path("$dir/pocket.json.tmp")
+    let fd = Files.creat(tmp.view_of(), 384u32)
+    if fd < 0i32 { return }
+    let bytes = std.bytes.of_str(text)
+    let sent = Files.write(fd, bytes.view_of())
+    let _ = Files.close(fd)
+    if sent != bytes.len().to_i64() { return }
+    let target = c_path("$dir/pocket.json")
+    let _ = Files.rename(tmp.view_of(), target.view_of())
 }
 
-fn save_file(mut m: Model) needs { std.sys.FsSys } {
+fn save_file(mut m: Model) needs { Files } {
     let entries: Vec<core.Entry> = []
     for i in 0u64..m.entries.len() { entries.push(copy_entry(m.entries[i])) }
     let text = std.json.encode(core.File { version: 1u64, entries: move entries })
@@ -466,7 +494,7 @@ fn save_file(mut m: Model) needs { std.sys.FsSys } {
 }
 
 /// The Activity's message: files dir, epoch day, minute of day, dark flag.
-fn start(mut m: Model, text: str) needs { std.sys.FsSys } {
+fn start(mut m: Model, text: str) needs { Files } {
     let parts = text.split("\n")
     if parts.len() != 4u64 { return }
     m.dir = parts[0u64].clone()
@@ -522,7 +550,7 @@ pub fn close(handle: u64) -> bool {
 pub fn event(
     handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64,
     reduce_motion: bool, text: [u8],
-) -> u32 needs { ui.WindowHost, Log, std.sys.FsSys } {
+) -> u32 needs { ui.WindowHost, Log, Files } {
     let _ = reduce_motion
     let .Some(state) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     let ev = ui.engine.HostEvent { kind: kind, mods: mods, a: a, b: b, t_ns: now_ns }
