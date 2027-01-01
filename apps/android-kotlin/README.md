@@ -7,7 +7,7 @@ an emulator and saves screenshots.
 
 ## Build
 
-Needs JDK 17+ and an Android SDK with platform 37 and build tools 36.
+Needs JDK 17+ and an Android SDK with platform 37.1 and build tools 36.
 
     ./gradlew :core:test
     ./gradlew :app:assembleRelease     # app/build/outputs/apk/release/
