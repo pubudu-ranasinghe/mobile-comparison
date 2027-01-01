@@ -31,7 +31,11 @@ jobs:
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Lets the last step commit the screenshots to the android-blood-shots branch.
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: pocket-blood-apk
@@ -54,9 +58,23 @@ jobs:
             sleep 15
             adb exec-out screencap -p > shots/1-launch.png
             adb logcat -d > shots/logcat.txt
+            grep -iE "blood|vulkan|fatal|ndk_translation" shots/logcat.txt | tail -60 || true
             adb shell pidof com.example.pocket.blood || echo "APP NOT RUNNING"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pocket-blood-emulator
           path: shots/
+      - name: Publish screenshots
+        if: always()
+        run: |
+          [ -d shots ] || exit 0
+          rm -f shots/logcat.txt
+          cp -R shots /tmp/shots
+          git switch --orphan android-blood-shots
+          git rm -rfq --cached . || true
+          cp /tmp/shots/* .
+          git add ./*.png
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -qm "Screenshots for ${GITHUB_SHA}"
+          git push -qf origin android-blood-shots
