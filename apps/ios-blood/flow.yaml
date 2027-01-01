@@ -1,0 +1,42 @@
+# Drives the simulator app through the main actions. Points are for an iPhone 16-sized screen.
+appId: com.example.pocket.blood
+---
+- launchApp
+- waitForAnimationToEnd
+- takeScreenshot: 1-launch
+- swipe:
+    start: "50%,80%"
+    end: "50%,30%"
+    duration: 600
+- waitForAnimationToEnd
+- takeScreenshot: 2-scrolled
+- launchApp
+- waitForAnimationToEnd
+- tapOn:
+    point: "88%,90%"
+- waitForAnimationToEnd
+- tapOn:
+    point: "20%,63%"
+- tapOn:
+    point: "50%,63%"
+- tapOn:
+    point: "50%,69%"
+- waitForAnimationToEnd
+- takeScreenshot: 3-sheet
+- tapOn:
+    point: "50%,90%"
+- waitForAnimationToEnd
+- takeScreenshot: 4-saved
+- swipe:
+    start: "88%,48%"
+    end: "12%,48%"
+    duration: 600
+- waitForAnimationToEnd
+- takeScreenshot: 5-deleted
+- launchApp
+- waitForAnimationToEnd
+- takeScreenshot: 6-relaunched
+- longPressOn:
+    point: "12%,11%"
+- waitForAnimationToEnd
+- takeScreenshot: 7-reseeded
