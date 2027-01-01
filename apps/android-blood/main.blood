@@ -15,7 +15,10 @@ struct State {
 }
 
 fn draw(m: Model, mut v: ui.View<Msg>) {
-    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, pad: ui.Insets.all(24.0) }) { mut v =>
+    // The host clears to black and draws under the status bar, so paint a page and pad the top by hand.
+    let page = v.style(ui.Style { bg: .Some(ui.Color.srgb(247u8, 246u8, 243u8, 1.0)) })
+    let pad = ui.Insets { left: 24.0, top: 64.0, right: 24.0, bottom: 24.0 }
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, pad: pad, style: page }) { mut v =>
         v.text("title", "Pocket", v.style(ui.Style { font: ui.Font { size_pt: 28.0 } }))
         v.text("count", "Taps: ${m.taps}", ui.StyleId.none())
         v.button("tap", "Tap me", Msg.Tap)
