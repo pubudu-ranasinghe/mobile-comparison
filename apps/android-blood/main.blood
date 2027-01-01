@@ -106,7 +106,7 @@ fn layout(mut m: Model) {
         heads.push(false)
     }
     let view = if m.height > 0.0 { m.height } else { 800.0 }
-    m.list = ui.VList.from(items.len() + 1u64, 0u64, move heights, move heads, view, 400.0)
+    m.list = ui.VList.from(items.len() + 1u64, 0u64, heights, heads, view, 400.0)
     let _ = m.list.scroll_to(offset)
     m.items = move items
     m.days = move days
@@ -404,7 +404,7 @@ fn draw(m: Model, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v =>
         if m.ready {
             v.col("scroller", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.on_input { (e: ui.InputEvent) -> ui.Reply<Msg> =>
+                v.on_input { (move e: ui.InputEvent) -> ui.Reply<Msg> =>
                     match e.kind {
                         .Wheel { dy, .. } => .Send(Msg.Scroll(dy))
                         _ => .Pass
@@ -441,23 +441,23 @@ fn draw(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
-fn read_file(path: str) -> Option<str> {
-    provide { std.sys.FsSys, std.sys.SystemFs } {
+fn read_file(path: str) -> Option<str> needs { std.sys.FsSys } {
+    provide { std.sys.SystemFs } {
         let text = std.sys.Fs.read_text(path) catch { _ => return .None }
         .Some(move text)
     }
 }
 
 /// Temp file then rename, so a crash never leaves half a file. Runs on BloodView's render thread.
-fn write_file(dir: str, text: str) {
-    provide { std.sys.FsSys, std.sys.SystemFs } {
+fn write_file(dir: str, text: str) needs { std.sys.FsSys } {
+    provide { std.sys.SystemFs } {
         let tmp = "$dir/pocket.json.tmp"
         std.sys.write_text(tmp.clone(), text) catch { _ => return }
         std.sys.Fs.rename(tmp, "$dir/pocket.json") catch { _ => return }
     }
 }
 
-fn save_file(mut m: Model) {
+fn save_file(mut m: Model) needs { std.sys.FsSys } {
     let entries: Vec<core.Entry> = []
     for i in 0u64..m.entries.len() { entries.push(copy_entry(m.entries[i])) }
     let text = std.json.encode(core.File { version: 1u64, entries: move entries })
@@ -466,7 +466,7 @@ fn save_file(mut m: Model) {
 }
 
 /// The Activity's message: files dir, epoch day, minute of day, dark flag.
-fn start(mut m: Model, text: str) {
+fn start(mut m: Model, text: str) needs { std.sys.FsSys } {
     let parts = text.split("\n")
     if parts.len() != 4u64 { return }
     m.dir = parts[0u64].clone()
@@ -522,7 +522,7 @@ pub fn close(handle: u64) -> bool {
 pub fn event(
     handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64,
     reduce_motion: bool, text: [u8],
-) -> u32 needs { ui.WindowHost, Log } {
+) -> u32 needs { ui.WindowHost, Log, std.sys.FsSys } {
     let _ = reduce_motion
     let .Some(state) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     let ev = ui.engine.HostEvent { kind: kind, mods: mods, a: a, b: b, t_ns: now_ns }
