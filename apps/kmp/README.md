@@ -23,8 +23,14 @@ Kotlin 2.5.0, Compose Multiplatform 1.13.0, AGP 9.4.1, Gradle 9.9.4, kotlinx.ser
 
 ## Sizes
 
-Android release APK: 1,675,717 bytes, 837,165 with gzip -9 (built in the cloud, 2027-01-01).
-iOS: see the latest CI run.
+From GitHub Actions, 2027-01-01 (commit 98d8b3a):
+
+| build | bytes |
+|---|---|
+| Android release APK | 1,675,717 |
+| Android release APK, gzip -9 | 837,161 |
+| iOS release .app (unsigned) | 23,206,711 |
+| iOS zipped IPA (unsigned) | 8,561,709 |
 
 No speed numbers yet: they need physical phones.
 
