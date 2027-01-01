@@ -18,4 +18,14 @@ activity-compose 1.13.0.
 
 ## Sizes and timings
 
-Not measured yet.
+From CI, 2027-01-01, arm64 release:
+
+| measure | bytes |
+|---|---|
+| signed release APK | 1,678,877 |
+| download size (`bundletool get-size total`) | 837,388 |
+
+Installed size, start time, memory and scrolling need a physical phone and are not measured yet.
+The emulator run only checks behaviour: totals, add, and swipe to delete.
+
+Gaps from the spec: none known. The launcher icon is the system default.
