@@ -1,0 +1,27 @@
+# Builds the Blood version of Pocket for Android.
+name: android-blood
+on:
+  workflow_dispatch:
+  push:
+    paths: ["apps/android-blood/**", ".github/workflows/android-blood.yml"]
+permissions:
+  contents: read
+env:
+  BLOOD_VERSION: "0.0.30"
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/install.sh
+          sh /tmp/install.sh --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build APK
+        run: apps/android-blood/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-blood-apk
+          path: apps/android-blood/build/pocket-blood.apk

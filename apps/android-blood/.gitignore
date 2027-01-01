@@ -1,0 +1,4 @@
+build/
+android/
+mac/
+/ui_*.h
