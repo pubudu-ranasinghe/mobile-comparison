@@ -20,5 +20,14 @@ adb shell input tap 540 2217
 shot 4-saved
 adb shell input swipe 950 1050 150 1050 600
 shot 5-deleted
+launch
+shot 6-relaunched
+adb shell input swipe 150 280 150 280 1200
+shot 7-ten-thousand
+for i in 1 2 3 4 5; do adb shell input swipe 540 1900 540 500 150; done
+shot 8-flung
+adb shell cmd uimode night yes
+launch
+shot 9-dark
 adb logcat -d > shots/logcat.txt
 grep -E "Pocket *:|BloodAndroid|AndroidRuntime|FATAL|DEBUG   :" shots/logcat.txt | tail -40 || true

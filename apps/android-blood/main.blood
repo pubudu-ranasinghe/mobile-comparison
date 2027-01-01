@@ -21,7 +21,6 @@ const SPRING: motion.Token = motion.Token {
 
 @derive(Copy, Eq)
 enum Msg {
-    Scroll(f32)
     Open
     Close
     Digit(u64)
@@ -73,7 +72,6 @@ struct Model {
     next_id: u64 = 1u64
     dirty: bool = false
     ready: bool = false
-    scrolled: bool = false
 }
 
 struct State {
@@ -173,10 +171,6 @@ fn remove(mut m: Model, id: u64) {
 
 fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match msg {
-        .Scroll(dy) => {
-            let moved = m.list.scroll_by(dy)
-            m.scrolled = m.scrolled || moved
-        }
         .Open => {
             m.sheet = true
             m.amount = 0u64
@@ -421,12 +415,6 @@ fn draw(m: Model, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v =>
         if m.ready {
             v.col("scroller", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.on_input { (move e: ui.InputEvent) -> ui.Reply<Msg> =>
-                    match e.kind {
-                        .Wheel { dy, .. } => .Send(Msg.Scroll(dy))
-                        _ => .Pass
-                    }
-                }
                 let at = m.list.shown()
                 v.list("list", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
                     for r in at.first..at.end {
@@ -580,9 +568,12 @@ pub fn event(
             state.model.height = b.to_f32() / 16.0
             if state.model.ready { layout(mut state.model) }
         }
-        if kind == ui.engine.EV_SCROLL { let _ = Log.write(4i32, c"Pocket", c"scroll event") }
         ui.android.route_with(mut state.surface.inner.window, mut state.model, ev, draw, on)
-        if kind == ui.engine.EV_SCROLL && state.model.scrolled { let _ = Log.write(4i32, c"Pocket", c"list moved") }
+        // The list is scrolled from the host event itself: in testing, a wheel handler on the
+        // list's container never moved it. `b` is content motion in 1/16 dp; flings arrive too.
+        if kind == ui.engine.EV_SCROLL && !state.model.sheet {
+            if state.model.list.scroll_by(0.0 - b.to_f32() / 16.0) { state.surface.inner.window.invalidate() }
+        }
     }
     if kind == ui.engine.EV_TICK {
         state.surface.frame_with(state.model, handle, draw)
