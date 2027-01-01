@@ -1,0 +1,86 @@
+name: KMP (Android and iOS)
+
+on:
+  push:
+    paths: [apps/kmp/**, .github/workflows/kmp.yml]
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: apps/kmp
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - run: ./gradlew :shared:testAndroidHostTest :androidApp:assembleRelease
+      - name: Report size
+        run: |
+          apk=androidApp/build/outputs/apk/release/androidApp-release.apk
+          {
+            echo "### Android release APK (arm64)"
+            echo "- APK: $(stat -c%s $apk) bytes"
+            echo "- gzip -9: $(gzip -9 -c $apk | wc -c) bytes"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pocket-kmp-android
+          path: apps/kmp/androidApp/build/outputs/apk/release/*.apk
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - run: brew install xcodegen
+      - run: xcodegen
+        working-directory: apps/kmp/iosApp
+      - name: Archive release build (unsigned)
+        run: |
+          xcodebuild archive -quiet -project iosApp/PocketKMP.xcodeproj -scheme PocketKMP \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath build/PocketKMP.xcarchive CODE_SIGNING_ALLOWED=NO
+      - name: Report size
+        run: |
+          app=build/PocketKMP.xcarchive/Products/Applications/PocketKMP.app
+          mkdir -p build/ipa/Payload
+          cp -R $app build/ipa/Payload/
+          (cd build/ipa && zip -qr -9 ../PocketKMP-unsigned.ipa Payload)
+          {
+            echo "### iOS release app (arm64, unsigned, not App Store thinned)"
+            echo "- .app: $(find $app -type f -exec stat -f%z {} + | awk '{s+=$1} END {print s}') bytes"
+            echo "- zipped IPA: $(stat -f%z build/PocketKMP-unsigned.ipa) bytes"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pocket-kmp-ios
+          path: apps/kmp/build/PocketKMP-unsigned.ipa
+      - name: Smoke test on a simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last.udid')
+          xcodebuild build -quiet -project iosApp/PocketKMP.xcodeproj -scheme PocketKMP \
+            -configuration Debug -destination "id=$id" -derivedDataPath build/sim
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" build/sim/Build/Products/Debug-iphonesimulator/PocketKMP.app
+          xcrun simctl launch "$id" com.example.pocket.kmp
+          sleep 20
+          xcrun simctl io "$id" screenshot build/simulator.png
+          # Fails if the app is no longer running.
+          xcrun simctl spawn "$id" launchctl list | grep com.example.pocket.kmp
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: pocket-kmp-ios-screenshot
+          path: apps/kmp/build/simulator.png
