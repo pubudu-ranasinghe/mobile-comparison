@@ -28,7 +28,14 @@ Android, measured 2027-01-01 (arm64 release):
 | of which `libflutter.so` (the engine) | 11,346,608 |
 | of which `libapp.so` (the app's Dart code) | 2,229,208 |
 
-iOS sizes are printed in the workflow run's summary. Timings need a real phone and are not measured.
+iOS, from the CI build (arm64 release, unsigned):
+
+| | bytes |
+|---|---|
+| `Runner.app` on disk | 12,981,174 |
+| zipped as an IPA | 5,601,679 |
+
+Timings need a real phone and are not measured.
 
 ## Hand-built
 
