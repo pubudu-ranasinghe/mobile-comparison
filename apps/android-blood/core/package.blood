@@ -1,0 +1,5 @@
+/// Pocket's data rules with no UI or Android code, so `blood test` can check them on any machine.
+Package {
+    name: "core"
+    caps: []
+}

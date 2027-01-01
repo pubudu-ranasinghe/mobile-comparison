@@ -1,7 +1,9 @@
 Package {
-    name: "hello"
-    entry: "hello.main"
+    name: "pocket"
+    entry: "pocket.main"
     deps: [
+        Dep { name: "core", source: .Path { path: "core" } },
+        Dep { name: "motion", source: .Blood },
         Dep {
             name: "ui"
             source: .Blood
@@ -17,6 +19,9 @@ Package {
             "blood_android_close",
             "blood_android_event",
             "blood_android_snapshot",
+            "blood_android_register_view",
+            "__android_log_write",
+            "JNI_OnLoad",
         ]
         common: Link {
             c_sources: [
@@ -25,10 +30,9 @@ Package {
                 "android/host/vulkan_text_android.c",
                 "android/host/text_android.c",
                 "android/host/text_atlas_android.c",
-                "android/host/bootstrap_android.c",
             ]
             include_dirs: ["android"]
-            c_flags: ["-std=c23"]
+            c_flags: ["-std=c23", "-DBLOOD_ANDROID_VIEW"]
             libs: ["android", "log", "m", "dl"]
         }
     }
