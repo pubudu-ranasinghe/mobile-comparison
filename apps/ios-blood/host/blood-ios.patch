@@ -1,0 +1,50 @@
+diff --git a/pkg/ui/ios/BloodViewController.m b/pkg/ui/ios/BloodViewController.m
+index 1f08ad2..706473c 100644
+--- a/pkg/ui/ios/BloodViewController.m
++++ b/pkg/ui/ios/BloodViewController.m
+@@ -51,6 +51,7 @@ static const double kScrollMaxVelocity = 8000.0;
+ @property(nonatomic) BOOL wantsKeyboard, wantsFrame, mirroring, suspended, retry, inFlight;
+ @property(nonatomic) BOOL pendingResize, flushingResize, deferResizeFlush;
+ @property(nonatomic) BloodIosCallbacks callbacks;
++@property(nonatomic) BOOL sideways;
+ @property(nonatomic) uint32_t pendingScrollEndMods;
+ @property(nonatomic) CGSize size, pendingSize;
+ @property(nonatomic) CGFloat scale, pendingScale;
+@@ -922,7 +923,7 @@ static BOOL validSurfaceGeometry(CGSize size, CGFloat scale) {
+     if (!isfinite(p.x) || !isfinite(p.y)) return;
+     _finger = touch;
+     _origin = _previous = _samplePoint = p;
+-    _dragging = _controlDrag = _hasVelocity = NO;
++    _dragging = _controlDrag = _hasVelocity = _sideways = NO;
+     _velocity = CGPointZero;
+     _lastSampleTime = _lastMoveTime = isfinite(touch.timestamp) ? touch.timestamp : 0;
+     if (_pendingScrollEndMods) {
+@@ -949,6 +950,12 @@ static BOOL validSurfaceGeometry(CGSize size, CGFloat scale) {
+         }
+         return;
+     }
++    // A control that takes drags keeps a sideways one. A mostly vertical one scrolls instead,
++    // which is what BloodView does on Android.
++    if (_controlDrag && !_sideways && hypot(p.x - _origin.x, p.y - _origin.y) > 7) {
++        if (fabs(p.y - _origin.y) > fabs(p.x - _origin.x)) _controlDrag = NO;
++        else _sideways = YES;
++    }
+     if (_controlDrag) {
+         if (!CGPointEqualToPoint(p, _previous)) {
+             _previous = p;
+@@ -1124,12 +1131,12 @@ static BOOL validSurfaceGeometry(CGSize size, CGFloat scale) {
+     if (_hasCallbacks) surface.callbacks = _callbacks;
+     surface.translatesAutoresizingMaskIntoConstraints = NO;
+     [self.view addSubview:surface];
+-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
++    UILayoutGuide *safe = self.view.safeAreaLayoutGuide; // sides only; the app insets itself
+     [NSLayoutConstraint activateConstraints:@[
+-        [surface.topAnchor constraintEqualToAnchor:safe.topAnchor],
++        [surface.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+         [surface.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+         [surface.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+-        [surface.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
++        [surface.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+     ]];
+ }
+ @end
