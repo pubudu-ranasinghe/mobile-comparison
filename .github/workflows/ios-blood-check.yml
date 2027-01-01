@@ -1,0 +1,22 @@
+# Temporary: type-checks the iOS Blood code on Linux while macOS runners are queued.
+name: ios-blood-check
+on:
+  push:
+    branches: [ios-blood-check]
+jobs:
+  ir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/install.sh
+          sh /tmp/install.sh --version 0.0.30
+          export PATH="$HOME/.blood/bin:$PATH"
+          cd apps/ios-blood
+          cp -R ../android-blood/core core
+          blood pkg lock
+          blood build pocket.main --emit ir --target ios-arm64 -o /tmp/pocket.ll
+          grep -o '@blood_ios_[a-z]*' /tmp/pocket.ll | sort | uniq -c
+          echo '--- undefined host symbols'
+          grep -E '^declare .*@"?blood_ui' /tmp/pocket.ll | grep -o '@"\?blood_ui_[a-z0-9_]*' | sort -u
