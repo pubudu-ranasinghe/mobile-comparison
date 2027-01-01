@@ -1,0 +1,83 @@
+# Builds the Blood version of Pocket for Android.
+name: android-blood
+on:
+  workflow_dispatch:
+  push:
+    paths: ["apps/android-blood/**", ".github/workflows/android-blood.yml"]
+permissions:
+  contents: read
+env:
+  BLOOD_VERSION: "0.0.30"
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/install.sh
+          sh /tmp/install.sh --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build APK
+        run: apps/android-blood/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-blood-apk
+          path: apps/android-blood/build/pocket-blood.apk
+
+  # Launch check only. The emulator translates arm64, so timings from it mean nothing.
+  emulator:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Lets the last step commit the screenshots to the android-blood-shots branch.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pocket-blood-apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: |
+            mkdir -p shots
+            adb install pocket-blood.apk
+            adb logcat -c
+            adb shell am start -W -n com.example.pocket.blood/android.app.NativeActivity
+            sleep 15
+            adb exec-out screencap -p > shots/1-launch.png
+            adb shell input tap 140 408
+            sleep 5
+            adb exec-out screencap -p > shots/2-tap.png
+            adb logcat -d > shots/logcat.txt
+            grep -iE "blood|vulkan|fatal|ndk_translation" shots/logcat.txt | tail -60 || true
+            adb shell pidof com.example.pocket.blood || echo "APP NOT RUNNING"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pocket-blood-emulator
+          path: shots/
+      - name: Publish screenshots
+        if: always()
+        run: |
+          [ -d shots ] || exit 0
+          rm -f shots/logcat.txt
+          cp -R shots /tmp/shots
+          git switch --orphan android-blood-shots
+          git rm -rfq --cached . || true
+          cp /tmp/shots/* .
+          git add ./*.png
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -qm "Screenshots for ${GITHUB_SHA}"
+          git push -qf origin android-blood-shots

@@ -1,0 +1,76 @@
+/// Smallest Blood UI app for Android: a title, a count and a button.
+/// Written against Blood v0.0.30 from its docs and source; not compiled yet.
+namespace hello
+
+@derive(Copy, Eq)
+enum Msg { Tap }
+
+@derive(Copy)
+struct Model { taps: u64 = 0u64 }
+
+/// Everything the native host keeps between callbacks.
+struct State {
+    surface: ui.android.Surface<Msg>
+    model: Model = Model {}
+}
+
+fn draw(m: Model, mut v: ui.View<Msg>) {
+    // The host clears to black and draws under the status bar, so paint a page and pad the top by hand.
+    let page = v.style(ui.Style { bg: .Some(ui.Color.srgb(247u8, 246u8, 243u8, 1.0)) })
+    let pad = ui.Insets { left: 24.0, top: 64.0, right: 24.0, bottom: 24.0 }
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, pad: pad, style: page }) { mut v =>
+        v.text("title", "Pocket", v.style(ui.Style { font: ui.Font { size_pt: 28.0 } }))
+        v.text("count", "Taps: ${m.taps}", ui.StyleId.none())
+        v.button("tap", "Tap me", Msg.Tap)
+    }
+}
+
+fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Tap => m.taps += 1u64
+    }
+    cmds
+}
+
+@export("blood_android_open")
+pub fn open(snapshot: [u8]) -> u64 {
+    let _ = snapshot
+    let state = State { surface: ui.android.Surface.new<Msg>(64u64, .Light) }
+    match std.hot.try_box_new<State>(move state) {
+        .Ok(handle) => handle
+        .Err(_) => 0u64
+    }
+}
+
+@export("blood_android_close")
+pub fn close(handle: u64) -> bool {
+    std.hot.try_box_drop<State>(handle)
+}
+
+@export("blood_android_event")
+pub fn event(
+    handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64,
+    reduce_motion: bool, text: [u8],
+) -> u32 needs { ui.WindowHost } {
+    let _ = reduce_motion
+    let _ = text
+    let .Some(state) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    let ev = ui.engine.HostEvent { kind: kind, mods: mods, a: a, b: b, t_ns: now_ns }
+    ui.android.route_with(mut state.surface.inner.window, mut state.model, ev, draw, on)
+    if kind == ui.engine.EV_TICK {
+        state.surface.frame_with(state.model, handle, draw)
+    }
+    let flags = state.surface.requests(0u32, false)
+    let _ = std.hot.try_box_put<State>(handle, move state)
+    flags
+}
+
+@export("blood_android_snapshot")
+pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let _ = handle
+    let _ = out
+    0u64
+}
+
+/// Never called on Android. `blood build hello.main` needs an entry definition to name.
+pub fn main() -> u8 { 0u8 }
