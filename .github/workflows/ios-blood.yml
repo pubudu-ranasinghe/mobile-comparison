@@ -1,9 +1,8 @@
 # Builds the Blood version of Pocket for iOS and launches it on a simulator.
 name: ios-blood
 on:
+  # Manual only, to save Actions minutes.
   workflow_dispatch:
-  push:
-    paths: ["apps/ios-blood/**", "apps/android-blood/core/**", ".github/workflows/ios-blood.yml"]
 permissions:
   contents: write # for the screenshot branch
 env:
