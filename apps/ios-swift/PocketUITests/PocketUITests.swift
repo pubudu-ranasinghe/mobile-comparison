@@ -43,7 +43,9 @@ final class PocketUITests: XCTestCase {
         app.swipeUp()
         app.swipeUp()
         shot("3-scrolled")
-        XCTAssertFalse(app.staticTexts["title"].isHittable)
+        // The lazy list drops the header once it is off screen.
+        let title = app.staticTexts["title"]
+        XCTAssertFalse(title.exists && title.isHittable)
         app.swipeDown(velocity: .fast)
         app.swipeDown(velocity: .fast)
         app.swipeDown(velocity: .fast)

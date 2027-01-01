@@ -69,6 +69,12 @@ struct ContentView: View {
             }
             .padding(.bottom, 96)
         }
+        // Keeps scrolled rows from running under the clock and battery.
+        .overlay(alignment: .top) {
+            Color.clear
+                .frame(height: 0)
+                .background(Color.pocketBackground.ignoresSafeArea(edges: .top))
+        }
     }
 
     private var header: some View {

@@ -20,6 +20,20 @@ The Foundation-only logic can also be checked on Linux:
 
     swiftc Pocket/Core.swift Checks/main.swift -o /tmp/check && /tmp/check
 
+## Measured
+
+From GitHub Actions on `macos-26`: Xcode 26.6, Swift 6.3.3, arm64 release, unsigned.
+
+| metric | value |
+|---|---|
+| App bundle (sum of file bytes) | 278,632 bytes |
+| Executable | 277,744 bytes |
+| Compressed IPA (unsigned, zip -9) | 90,961 bytes |
+| Clean release build | 27 to 32 s |
+| App code | about 640 lines of Swift |
+
+Start time, memory and scrolling need a physical iPhone and have not been measured.
+
 ## Gaps from the spec
 
 - The CI IPA is unsigned, so its size is not the App Thinning download size. That report
