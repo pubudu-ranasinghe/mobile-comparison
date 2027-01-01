@@ -1,10 +1,7 @@
 name: React Native
 
 on:
-  push:
-    paths: ['apps/react-native/**', '.github/workflows/react-native.yml']
-  pull_request:
-    paths: ['apps/react-native/**', '.github/workflows/react-native.yml']
+  # Manual only, to save Actions minutes.
   workflow_dispatch:
 
 permissions:
