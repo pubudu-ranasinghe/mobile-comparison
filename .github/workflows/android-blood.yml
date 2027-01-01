@@ -1,9 +1,9 @@
 # Builds the Blood version of Pocket for Android.
 name: android-blood
 on:
+  # Manual only, to save Actions minutes.
   workflow_dispatch:
-  push:
-    paths: ["apps/android-blood/**", ".github/workflows/android-blood.yml"]
+
 permissions:
   contents: read
 env:

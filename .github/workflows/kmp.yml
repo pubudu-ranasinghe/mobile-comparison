@@ -1,8 +1,7 @@
 name: KMP (Android and iOS)
 
 on:
-  push:
-    paths: [apps/kmp/**, .github/workflows/kmp.yml]
+  # Manual only, to save Actions minutes.
   workflow_dispatch:
 
 defaults:

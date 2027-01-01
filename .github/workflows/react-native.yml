@@ -1,0 +1,90 @@
+name: React Native
+
+on:
+  # Manual only, to save Actions minutes.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: react-native-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: apps/react-native
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/react-native/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npm run typecheck && npm run lint && npm test
+      - name: Release APK and bundle
+        working-directory: apps/react-native/android
+        run: ./gradlew assembleRelease bundleRelease
+      - name: Measure download size
+        run: |
+          curl -sSfL -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          java -jar bundletool.jar build-apks --bundle=android/app/build/outputs/bundle/release/app-release.aab --output=pocket.apks
+          {
+            echo '### Android (arm64)'
+            echo "bundletool get-size total, bytes (min,max): $(java -jar bundletool.jar get-size total --apks=pocket.apks | tail -1)"
+            echo "APK bytes: $(stat -c %s android/app/build/outputs/apk/release/app-release.apk)"
+            echo "APK gzip -9 bytes: $(gzip -9 -c android/app/build/outputs/apk/release/app-release.apk | wc -c)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-react-native-android
+          path: apps/react-native/android/app/build/outputs/apk/release/app-release.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/react-native/package-lock.json
+      - run: npm ci
+      - run: pod install
+        working-directory: apps/react-native/ios
+      - name: Release build (unsigned, arm64 device)
+        working-directory: apps/react-native/ios
+        run: |
+          set -o pipefail
+          xcodebuild -workspace Pocket.xcworkspace -scheme Pocket -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build | tail -200
+      - name: Measure app size
+        working-directory: apps/react-native/ios
+        run: |
+          app=build/Build/Products/Release-iphoneos/Pocket.app
+          mkdir -p Payload && cp -R "$app" Payload/ && find Payload -name Pocket -type f -perm +111 -exec strip -x {} \;
+          zip -qry -9 Pocket-unsigned.ipa Payload
+          {
+            echo '### iOS (arm64, unsigned, not App Store thinned)'
+            echo "App bundle KiB: $(du -sk Payload/Pocket.app | cut -f1)"
+            echo "Zipped IPA bytes: $(stat -f %z Pocket-unsigned.ipa)"
+            xcodebuild -version
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-react-native-ios
+          path: apps/react-native/ios/Pocket-unsigned.ipa
