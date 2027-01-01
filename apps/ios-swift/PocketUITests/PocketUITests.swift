@@ -3,11 +3,8 @@ import XCTest
 /// Drives the app on a simulator and keeps screenshots. Behaviour only: never report timings from here.
 @MainActor
 final class PocketUITests: XCTestCase {
-    override func setUp() {
-        continueAfterFailure = false
-    }
-
     func testAddDeleteAndStress() {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
         let total = app.staticTexts["total"]

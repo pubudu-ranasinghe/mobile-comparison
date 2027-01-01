@@ -111,7 +111,7 @@ struct ContentView: View {
 }
 
 /// Interpolates the number itself, so the total counts to its new value.
-struct CountingMoney: View, Animatable {
+struct CountingMoney: View, @preconcurrency Animatable {
     var cents: Double
     var animatableData: Double {
         get { cents }
