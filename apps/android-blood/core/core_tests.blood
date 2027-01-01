@@ -1,0 +1,25 @@
+namespace core
+
+test "the fresh seed matches the shared check values" {
+    let today: i64 = 20819i64
+    assert core.date_of(today) == "2027-01-01"
+    let small = core.seed(1000u64, today)
+    assert small[0u64].cents == 1590u64 && small[0u64].cat == 5u64
+    let week = core.week(small.view_of(), today)
+    let want: Vec<u64> = [23385, 36022, 31904, 26429, 29774, 24459, 34359]
+    let sum: u64 = 0u64
+    for i in 0u64..7u64 {
+        assert week[i] == want[i]
+        sum += week[i]
+    }
+    assert core.money(sum) == "$$2,063.32"
+    let total: u64 = 0u64
+    for i in 0u64..small.len() { total += small[i].cents }
+    assert total == 2512248u64
+}
+
+test "dates and money format as the spec shows" {
+    assert core.day_label(20815i64, 20819i64) == "Mon 28 Dec"
+    assert core.money(0u64) == "$$0.00"
+    assert core.money(9999999u64) == "$$99,999.99"
+}

@@ -1,0 +1,135 @@
+namespace core
+
+@derive(std.Json)
+pub struct Entry {
+    pub id: u64
+    pub cents: u64
+    pub cat: u64
+    pub note: str
+    pub date: str
+    pub minute: u64
+}
+
+@derive(std.Json)
+pub struct File {
+    pub version: u64
+    pub entries: Vec<core.Entry>
+}
+
+pub fn category(cat: u64) -> str {
+    match cat {
+        0u64 => "Food"
+        1u64 => "Transport"
+        2u64 => "Shopping"
+        3u64 => "Home"
+        4u64 => "Fun"
+        _ => "Health"
+    }
+}
+
+pub fn note(cat: u64, i: u64) -> str {
+    let all: Vec<str> = [
+        "Lunch", "Groceries", "Coffee", "Train ticket", "Fuel", "Taxi", "Clothes", "Books", "Gift",
+        "Supplies", "Electricity", "Internet", "Cinema", "Concert", "Games", "Pharmacy", "Gym", "Dentist",
+    ]
+    all[cat * 3u64 + i].clone()
+}
+
+@overflow(wrap)
+pub fn next(mut x: u32) -> u32 {
+    x = x ^ (x << 13u32)
+    x = x ^ (x >> 17u32)
+    x = x ^ (x << 5u32)
+    x
+}
+
+/// The shared seed data: newest first.
+pub fn seed(n: u64, today: i64) -> Vec<core.Entry> {
+    let out: Vec<core.Entry> = []
+    let x: u32 = 2027u32
+    for i in 0u64..n {
+        let cat = (core.next(mut x) % 6u32).to_u64()
+        let cents = 100u64 + (core.next(mut x) % 4900u32).to_u64()
+        let which = (core.next(mut x) % 3u32).to_u64()
+        out.push(core.Entry {
+            id: i + 1u64, cents: cents, cat: cat, note: core.note(cat, which),
+            date: core.date_of(today - (i / 12u64).to_i64()), minute: 1320u64 - (i % 12u64) * 75u64,
+        })
+    }
+    out
+}
+
+/// (year, month, day) for a count of days since 1970-01-01.
+pub fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468i64
+    let era = z / 146097i64
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let d = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
+    let y = yoe + era * 400i64 + if m <= 2i64 { 1i64 } else { 0i64 }
+    (y, m, d)
+}
+
+fn two(n: i64) -> str { if n < 10i64 { "0$n" } else { "$n" } }
+
+pub fn date_of(days: i64) -> str {
+    let (y, m, d) = core.civil(days)
+    "$y-${two(m)}-${two(d)}"
+}
+
+/// 0 is Monday.
+pub fn weekday(days: i64) -> u64 { ((days + 3i64) % 7i64).to_u64() }
+
+pub fn initial(wd: u64) -> str {
+    match wd {
+        0u64 => "M"
+        1u64 => "T"
+        2u64 => "W"
+        3u64 => "T"
+        4u64 => "F"
+        _ => "S"
+    }
+}
+
+/// "Today", "Yesterday" or like "Mon 28 Dec".
+pub fn day_label(days: i64, today: i64) -> str {
+    if days == today { return "Today" }
+    if days == today - 1i64 { return "Yesterday" }
+    let names: Vec<str> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    let months: Vec<str> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let (_, m, d) = core.civil(days)
+    "${names[core.weekday(days)]} $d ${months[(m - 1i64).to_u64()]}"
+}
+
+pub fn money(cents: u64) -> str {
+    let dollars = cents / 100u64
+    let rest = cents % 100u64
+    let whole = "${dollars % 1000u64}"
+    let left = dollars / 1000u64
+    if left > 0u64 {
+        let n = dollars % 1000u64
+        let pad = if n < 10u64 { "00" } else if n < 100u64 { "0" } else { "" }
+        whole = "$left,$pad$n"
+    }
+    let zero = if rest < 10u64 { "0" } else { "" }
+    "$$$whole.$zero$rest"
+}
+
+pub fn clock(minute: u64) -> str { "${two((minute / 60u64).to_i64())}:${two((minute % 60u64).to_i64())}" }
+
+/// Total per day for the seven days ending `today`, oldest first.
+pub fn week(entries: [core.Entry], today: i64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for back in 0u64..7u64 {
+        let date = core.date_of(today - 6i64 + back.to_i64())
+        let sum: u64 = 0u64
+        for i in 0u64..entries.len() {
+            if entries[i].date == date { sum += entries[i].cents }
+        }
+        out.push(sum)
+    }
+    out
+}

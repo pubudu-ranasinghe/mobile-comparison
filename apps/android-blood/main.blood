@@ -1,41 +1,560 @@
-/// Smallest Blood UI app for Android: a title, a count and a button.
-/// Written against Blood v0.0.30 from its docs and source; not compiled yet.
-namespace hello
+/// Pocket on Blood's own UI library, hosted by Blood's Java `BloodView`.
+namespace pocket
 
-@derive(Copy, Eq)
-enum Msg { Tap }
+/// libc file calls. An exported function can only name `extern service`s, so `std.sys.Fs` is out.
+extern service Files {
+    fn open(@ptr path: [u8], flags: i32) -> i32 = "open"
+    fn creat(@ptr path: [u8], mode: u32) -> i32 = "creat"
+    fn read(fd: i32, mut buf: [u8]) -> i64 = "read"
+    fn write(fd: i32, buf: [u8]) -> i64 = "write"
+    fn close(fd: i32) -> i32 = "close"
+    fn rename(@ptr from: [u8], @ptr to: [u8]) -> i32 = "rename"
+}
+extern service Bridge { fn register(vm: u64) -> i32 = "blood_android_register_view"; }
+extern service Log { fn write(prio: i32, tag: std.ffi.CStr, msg: std.ffi.CStr) -> i32 = "__android_log_write"; }
 
-@derive(Copy)
-struct Model { taps: u64 = 0u64 }
-
-/// Everything the native host keeps between callbacks.
-struct State {
-    surface: ui.android.Surface<Msg>
-    model: Model = Model {}
+/// The shared spring (stiffness 300, damping ratio 0.8) as Blood's duration and bounce.
+const SPRING: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.363, bounce: 0.2 },
+    exit: motion.Spring { duration: 0.363, bounce: 0.2 },
 }
 
-fn draw(m: Model, mut v: ui.View<Msg>) {
-    // The host clears to black and draws under the status bar, so paint a page and pad the top by hand.
-    let page = v.style(ui.Style { bg: .Some(ui.Color.srgb(247u8, 246u8, 243u8, 1.0)) })
-    let pad = ui.Insets { left: 24.0, top: 64.0, right: 24.0, bottom: 24.0 }
-    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, pad: pad, style: page }) { mut v =>
-        v.text("title", "Pocket", v.style(ui.Style { font: ui.Font { size_pt: 28.0 } }))
-        v.text("count", "Taps: ${m.taps}", ui.StyleId.none())
-        v.button("tap", "Tap me", Msg.Tap)
+@derive(Copy, Eq)
+enum Msg {
+    Open
+    Close
+    Digit(u64)
+    DoubleZero
+    Erase
+    Pick(u64)
+    Save
+    SwipeStart(u64)
+    SwipeMove(f32)
+    SwipeEnd
+    SwipeCancel
+    Remove(u64)
+    TitleDown
+    FabDown
+    FabUp(bool)
+    TitleUp
+    LongPress(u64)
+}
+
+/// One row of the virtual list.
+@derive(Copy)
+enum Item {
+    Top
+    Day(i64)
+    Row(u64)
+    Tail
+}
+
+struct Model {
+    entries: Vec<core.Entry> = []
+    items: Vec<Item> = []
+    days: Vec<i64> = []
+    list: ui.VList
+    width: f32 = 0.0
+    height: f32 = 0.0
+    inset_top: f32 = 0.0
+    inset_bottom: f32 = 0.0
+    today: i64 = 0i64
+    minute: u64 = 0u64
+    dark: bool = false
+    dir: str = ""
+    week: Vec<u64> = []
+    grow: bool = false
+    sheet: bool = false
+    amount: u64 = 0u64
+    cat: u64 = 0u64
+    swipe_id: u64 = 0u64
+    swipe_dx: f32 = 0.0
+    press: u64 = 0u64
+    count: u64 = 1000u64
+    next_id: u64 = 1u64
+    dirty: bool = false
+    ready: bool = false
+    fab_down: bool = false
+}
+
+struct State {
+    surface: ui.android.Surface<Msg>
+    model: Model
+}
+
+fn empty_list() -> ui.VList { ui.VList.from(1u64, 0u64, [], [], 1.0, 200.0) }
+
+fn item_height(m: Model, item: Item) -> f32 {
+    match item {
+        .Top => m.inset_top + 272.0
+        .Day(_) => 49.0
+        .Row(_) => 64.0
+        .Tail => 96.0 + m.inset_bottom
     }
+}
+
+/// Rebuilds the list rows, keeping the scroll position.
+fn layout(mut m: Model) {
+    let offset = m.list.offset()
+    let items: Vec<Item> = [Item.Top]
+    let days: Vec<i64> = []
+    let last = ""
+    let day: i64 = m.today + 1i64
+    for i in 0u64..m.entries.len() {
+        if m.entries[i].date != last {
+            last = m.entries[i].date.clone()
+            // Entries are newest first, so the day only ever moves back.
+            while day > m.today - 100000i64 && core.date_of(day) != last { day -= 1i64 }
+            items.push(Item.Day(day))
+        }
+        items.push(Item.Row(i))
+    }
+    items.push(Item.Tail)
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for i in 0u64..items.len() {
+        heights.push(ui.engine.units(item_height(m, items[i])))
+        heads.push(false)
+    }
+    let view = if m.height > 0.0 { m.height } else { 800.0 }
+    m.list = ui.VList.from(items.len() + 1u64, 0u64, heights, heads, view, 400.0)
+    let _ = m.list.scroll_to(offset)
+    m.items = move items
+    m.days = move days
+    m.week = core.week(m.entries.view_of(), m.today)
+}
+
+fn reseed(mut m: Model, n: u64) {
+    m.count = n
+    m.entries = core.seed(n, m.today)
+    m.next_id = n + 1u64
+    m.dirty = true
+}
+
+fn newer(a: core.Entry, b: core.Entry) -> bool {
+    if a.date != b.date { return a.date > b.date }
+    if a.minute != b.minute { return a.minute > b.minute }
+    a.id > b.id
+}
+
+fn add(mut m: Model) {
+    let entry = core.Entry {
+        id: m.next_id, cents: m.amount, cat: m.cat, note: "New expense",
+        date: core.date_of(m.today), minute: m.minute,
+    }
+    m.next_id += 1u64
+    let out: Vec<core.Entry> = []
+    let placed = false
+    let rest = std.mem.take(mut m.entries)
+    for e in move rest {
+        if !placed && newer(entry, e) {
+            out.push(copy_entry(entry))
+            placed = true
+        }
+        out.push(move e)
+    }
+    if !placed { out.push(move entry) }
+    m.entries = move out
+    m.dirty = true
+}
+
+fn copy_entry(e: core.Entry) -> core.Entry {
+    core.Entry { id: e.id, cents: e.cents, cat: e.cat, note: e.note.clone(), date: e.date.clone(), minute: e.minute }
+}
+
+fn remove(mut m: Model, id: u64) {
+    let out: Vec<core.Entry> = []
+    let rest = std.mem.take(mut m.entries)
+    for e in move rest {
+        if e.id != id { out.push(move e) }
+    }
+    m.entries = move out
+    m.dirty = true
 }
 
 fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match msg {
-        .Tap => m.taps += 1u64
+        .Open => {
+            m.sheet = true
+            m.amount = 0u64
+            m.cat = 0u64
+        }
+        .Close => m.sheet = false
+        .Digit(d) => { if m.amount * 10u64 + d <= 9999999u64 { m.amount = m.amount * 10u64 + d } }
+        .DoubleZero => { if m.amount * 100u64 <= 9999999u64 { m.amount = m.amount * 100u64 } }
+        .Erase => m.amount = m.amount / 10u64
+        .Pick(c) => m.cat = c
+        .Save => {
+            if m.amount > 0u64 {
+                add(mut m)
+                m.sheet = false
+                layout(mut m)
+                let _ = m.list.scroll_to(0i64)
+            }
+        }
+        .SwipeStart(id) => {
+            m.swipe_id = id
+            m.swipe_dx = 0.0
+        }
+        .SwipeMove(dx) => m.swipe_dx = dx
+        .SwipeEnd => {
+            if 0.0 - m.swipe_dx > m.width * 0.4 {
+                m.swipe_dx = 0.0 - m.width
+                cmds.after(std.time.millis(220), Msg.Remove(m.swipe_id))
+            } else {
+                m.swipe_dx = 0.0
+            }
+        }
+        .SwipeCancel => m.swipe_dx = 0.0
+        .Remove(id) => {
+            remove(mut m, id)
+            m.swipe_id = 0u64
+            layout(mut m)
+        }
+        .FabDown => m.fab_down = true
+        .FabUp(open) => {
+            m.fab_down = false
+            if open {
+                m.sheet = true
+                m.amount = 0u64
+                m.cat = 0u64
+            }
+        }
+        .TitleDown => {
+            m.press += 1u64
+            cmds.after(std.time.millis(500), Msg.LongPress(m.press))
+        }
+        .TitleUp => m.press += 1u64
+        .LongPress(n) => {
+            if n == m.press {
+                reseed(mut m, if m.count == 1000u64 { 10000u64 } else { 1000u64 })
+                layout(mut m)
+                let _ = m.list.scroll_to(0i64)
+            }
+        }
     }
     cmds
+}
+
+struct Colors {
+    bg: ui.Color
+    surface: ui.Color
+    text: ui.Color
+    secondary: ui.Color
+    chip: ui.Color
+    idle: ui.Color
+    accent: ui.Color
+    danger: ui.Color
+}
+
+fn hex(v: u32) -> ui.Color {
+    ui.Color.srgb((v / 65536u32).to_u8(), ((v / 256u32) % 256u32).to_u8(), (v % 256u32).to_u8(), 1.0)
+}
+
+fn colors(dark: bool) -> Colors {
+    if dark {
+        Colors {
+            bg: hex(0x101012u32), surface: hex(0x1C1C1Fu32), text: hex(0xF4F4F5u32), secondary: hex(0x9A9AA3u32),
+            chip: hex(0x2A2A2Fu32), idle: hex(0x3A3A41u32), accent: hex(0x7C86FFu32), danger: hex(0xF2555Au32),
+        }
+    } else {
+        Colors {
+            bg: hex(0xF7F6F3u32), surface: hex(0xFFFFFFu32), text: hex(0x161618u32), secondary: hex(0x6E6E76u32),
+            chip: hex(0xECEAE5u32), idle: hex(0xD9D6CFu32), accent: hex(0x4F5DFFu32), danger: hex(0xE5484Du32),
+        }
+    }
+}
+
+fn category_color(cat: u64) -> ui.Color {
+    let all: [u32; 6] = [0xE8833Au32, 0x3B82C4u32, 0xB45BC9u32, 0x2F9E6Eu32, 0xD9507Au32, 0x1F9EA8u32]
+    hex(all[cat % 6u64])
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let s = v.style(ui.Style { color: .Some(color), font: ui.Font { size_pt: size, face: face, tabular_digits: true } })
+    v.text_box(key, text, .Hug, .Hug, s)
+}
+
+/// A fixed box with its label centered.
+fn tile(
+    mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, h: f32, size: f32, face: u8,
+    fg: ui.Color, style: ui.Style,
+) {
+    let s = v.style(style)
+    v.col(key, ui.Box { w: w, h: .Fixed(h), align: .Center, justify: .Center, style: s }) { mut v =>
+        label(mut v, "t", text, size, face, fg)
+    }
+}
+
+fn draw_top(m: Model, c: Colors, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: 20.0, top: m.inset_top + 16.0, right: 20.0, bottom: 0.0 }
+    v.col("top", ui.Box { h: .Fixed(m.inset_top + 272.0), pad: pad, gap: 4.0 }) { mut v =>
+        label(mut v, "title", "Pocket", 28.0, ui.FACE_BOLD, c.text)
+        v.on_drag { (e: ui.DragEvent) -> Option<Msg> =>
+            match e.kind {
+                .Start => .Some(Msg.TitleDown)
+                .End => .Some(Msg.TitleUp)
+                .Cancel => .Some(Msg.TitleUp)
+                .Move => .None
+            }
+        }
+        v.spacer("gap", .Fill, .Fixed(8.0))
+        label(mut v, "caption", "Last 7 days", 13.0, ui.FACE_REGULAR, c.secondary)
+        let total: u64 = 0u64
+        let top: u64 = 1u64
+        for i in 0u64..m.week.len() {
+            total += m.week[i]
+            if m.week[i] > top { top = m.week[i] }
+        }
+        let shown = v.spring("total", if m.grow { total.to_f32() } else { 0.0 }, SPRING)
+        label(mut v, "total", core.money(std.f32.round(std.num.max<f32>(shown, 0.0)).to_u64()), 40.0, ui.FACE_BOLD, c.text)
+        let bar = std.num.max<f32>((m.width - 40.0 - 48.0) / 7.0, 1.0)
+        v.spacer("overchart", .Fill, .Fixed(8.0))
+        v.row("chart", ui.Box { h: .Fixed(120.0), gap: 8.0 }) { mut v =>
+            for i in 0u64..m.week.len() {
+                v.col_ix(i, ui.Box { w: .Fixed(bar), h: .Fixed(120.0), align: .Center }) { mut v =>
+                    let want = std.num.max<f32>(m.week[i].to_f32() / top.to_f32() * 96.0, 4.0)
+                    let h = std.num.clamp(v.spring("h", if m.grow { want } else { 0.0 }, SPRING), 0.0, 96.0)
+                    v.spacer("above", .Fill, .Fixed(96.0 - h))
+                    let s = v.style(ui.Style { bg: .Some(if i == 6u64 { c.accent } else { c.idle }), radius: 6.0 })
+                    v.rect("bar", ui.Box { h: .Fixed(h), style: s })
+                    v.spacer("below", .Fill, .Fixed(6.0))
+                    let wd = core.weekday(m.today - 6i64 + i.to_i64())
+                    label(mut v, "d", core.initial(wd), 11.0, ui.FACE_REGULAR, c.secondary)
+                }
+            }
+        }
+    }
+}
+
+fn draw_row(m: Model, c: Colors, i: u64, mut v: ui.View<Msg>) {
+    let id = m.entries[i].id
+    let cat = m.entries[i].cat
+    let swiping = m.swipe_id == id
+    v.stack("row${id}", ui.Box { h: .Fixed(64.0) }) { mut v =>
+        let x = v.spring("x", if swiping { m.swipe_dx } else { 0.0 }, SPRING)
+        if x < -0.5 {
+            let red = v.style(ui.Style { bg: .Some(c.danger) })
+            v.row("behind", ui.Box { h: .Fixed(64.0), justify: .End, align: .Center, pad: ui.Insets.xy(20.0, 0.0), style: red }) { mut v =>
+                label(mut v, "del", "Delete", 16.0, ui.FACE_SEMIBOLD, hex(0xFFFFFFu32))
+            }
+        }
+        let front = v.style(ui.Style { bg: .Some(c.bg) })
+        v.row("front", ui.Box { h: .Fixed(64.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(20.0, 0.0), style: front }) { mut v =>
+            v.on_drag { (e: ui.DragEvent) -> Option<Msg> =>
+                match e.kind {
+                    .Start => .Some(Msg.SwipeStart(id))
+                    .Move => .Some(Msg.SwipeMove(std.num.min<f32>(e.dx, 0.0)))
+                    .End => .Some(Msg.SwipeEnd)
+                    .Cancel => .Some(Msg.SwipeCancel)
+                }
+            }
+            let name = core.category(cat)
+            let dot = ui.Style { bg: .Some(category_color(cat)), radius: 20.0 }
+            tile(mut v, "dot", name[0u64..1u64].clone(), .Fixed(40.0), 40.0, 17.0, ui.FACE_BOLD, hex(0xFFFFFFu32), dot)
+            v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                label(mut v, "note", m.entries[i].note.clone(), 16.0, ui.FACE_REGULAR, c.text)
+                label(mut v, "sub", "$name · ${core.clock(m.entries[i].minute)}", 13.0, ui.FACE_REGULAR, c.secondary)
+            }
+            label(mut v, "amount", core.money(m.entries[i].cents), 16.0, ui.FACE_SEMIBOLD, c.text)
+        }
+        v.margin_x(x, 0.0 - x)
+    }
+}
+
+fn draw_sheet(m: Model, c: Colors, p: f32, mut v: ui.View<Msg>) {
+    let full = 504.0 + m.inset_bottom
+    let scrim = v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.4 * std.num.clamp(p, 0.0, 1.0))), overlay: true })
+    v.col("modal", ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Close)
+        // The panel keeps its full height and starts lower while closing, so it slides.
+        let tall = std.num.clamp(full * p, 0.0, full)
+        v.rect("outside", ui.Box { h: .Fixed(std.num.max<f32>(m.height - tall, 0.0)) })
+        v.on_click(Msg.Close)
+        let panel = v.style(ui.Style { bg: .Some(c.surface), radius: 28.0, clip_children: true })
+        let pad = ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: 20.0 + m.inset_bottom }
+        v.col("sheet", ui.Box { h: .Fixed(full), gap: 12.0, pad: pad, style: panel }) { mut v =>
+            v.col("amountbox", ui.Box { h: .Fixed(60.0), align: .Center, justify: .Center }) { mut v =>
+                label(mut v, "amount", core.money(m.amount), 48.0, ui.FACE_BOLD, c.text)
+            }
+            let chip = std.num.max<f32>((m.width - 40.0 - 16.0) / 3.0, 1.0)
+            v.col("chipbox", ui.Box { h: .Fixed(88.0), gap: 8.0 }) { mut v =>
+                for r in 0u64..2u64 {
+                    v.row_at("chips", r, ui.Box { h: .Fixed(40.0), gap: 8.0 }) { mut v =>
+                        for k in 0u64..3u64 {
+                            let cat = r * 3u64 + k
+                            let on = m.cat == cat
+                            let fill = if on { category_color(cat) } else { c.chip }
+                            let fg = if on { hex(0xFFFFFFu32) } else { c.text }
+                            tile(mut v, "c$cat", core.category(cat), .Fixed(chip), 40.0, 15.0, ui.FACE_MEDIUM, fg, ui.Style { bg: .Some(fill), radius: 20.0 })
+                            v.on_click(Msg.Pick(cat))
+                        }
+                    }
+                }
+            }
+            let key_w = std.num.max<f32>((m.width - 40.0) / 3.0, 1.0)
+            let names: Vec<str> = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫"]
+            v.col("pad", ui.Box { h: .Fixed(224.0) }) { mut v =>
+                for r in 0u64..4u64 {
+                    v.row_at("keys", r, ui.Box { h: .Fixed(56.0) }) { mut v =>
+                        for k in 0u64..3u64 {
+                            let n = r * 3u64 + k
+                            let msg = if n < 9u64 {
+                                Msg.Digit(n + 1u64)
+                            } else if n == 9u64 {
+                                Msg.DoubleZero
+                            } else if n == 10u64 {
+                                Msg.Digit(0u64)
+                            } else {
+                                Msg.Erase
+                            }
+                            let key = ui.Style { pressed_bg: .Some(c.chip), radius: 12.0 }
+                            tile(mut v, "k$n", names[n].clone(), .Fixed(key_w), 56.0, 24.0, ui.FACE_MEDIUM, c.text, key)
+                            v.on_click(msg)
+                        }
+                    }
+                }
+            }
+            let save = ui.Style { bg: .Some(c.accent), radius: 16.0, opacity: if m.amount == 0u64 { 0.4 } else { 1.0 } }
+            tile(mut v, "save", "Save", .Fill, 52.0, 17.0, ui.FACE_SEMIBOLD, hex(0xFFFFFFu32), save)
+            v.on_click(Msg.Save)
+        }
+    }
+}
+
+fn draw(m: Model, mut v: ui.View<Msg>) {
+    let c = colors(m.dark)
+    let page = v.style(ui.Style { bg: .Some(c.bg) })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v =>
+        if m.ready {
+            v.col("scroller", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                let at = m.list.shown()
+                v.list("list", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+                    for r in at.first..at.end {
+                        v.col_ix(r, ui.Box { h: .Fixed(item_height(m, m.items[r])) }) { mut v =>
+                            match m.items[r] {
+                                .Top => draw_top(m, c, mut v)
+                                .Day(day) => {
+                                    let pad = ui.Insets { left: 20.0, top: 24.0, right: 20.0, bottom: 8.0 }
+                                    v.col("day", ui.Box { pad: pad }) { mut v =>
+                                        label(mut v, "d", core.day_label(day, m.today), 13.0, ui.FACE_SEMIBOLD, c.secondary)
+                                    }
+                                }
+                                .Row(i) => draw_row(m, c, i, mut v)
+                                .Tail => {}
+                            }
+                        }
+                    }
+                }
+            }
+            let pad = ui.Insets { left: 0.0, top: 0.0, right: 20.0, bottom: 20.0 + m.inset_bottom }
+            v.col("fablayer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: pad }) { mut v =>
+                let size = v.spring("press", if m.fab_down { 0.92 } else { 1.0 }, SPRING)
+                let fab = ui.Style { bg: .Some(c.accent), radius: 28.0, scale: size }
+                tile(mut v, "fab", "+", .Fixed(56.0), 56.0, 30.0, ui.FACE_REGULAR, hex(0xFFFFFFu32), fab)
+                // A drag handler sees the press as well as the release, which a click does not.
+                v.on_drag { (e: ui.DragEvent) -> Option<Msg> =>
+                    match e.kind {
+                        .Start => .Some(Msg.FabDown)
+                        .End => .Some(Msg.FabUp(
+                            e.x >= e.rect.x && e.x <= e.rect.x + e.rect.w && e.y >= e.rect.y && e.y <= e.rect.y + e.rect.h,
+                        ))
+                        .Cancel => .Some(Msg.FabUp(false))
+                        .Move => .None
+                    }
+                }
+            }
+            let p = v.spring("sheet", if m.sheet { 1.0 } else { 0.0 }, SPRING)
+            if p > 0.002 { draw_sheet(m, c, p, mut v) }
+        }
+    }
+}
+
+fn c_path(path: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(path)
+    bytes.push(0u8)
+    bytes
+}
+
+fn read_file(path: str) -> Option<str> needs { Files } {
+    let name = c_path(path)
+    let fd = Files.open(name.view_of(), 0i32)
+    if fd < 0i32 { return .None }
+    let all: Vec<u8> = []
+    let chunk: Vec<u8> = Vec.filled(65536u64, 0u8)
+    loop {
+        let got = Files.read(fd, mut chunk.items.slice_mut(0u64, 65536u64))
+        if got <= 0i64 { break () }
+        for i in 0u64..got.to_u64() { all.push(chunk[i]) }
+    }
+    let _ = Files.close(fd)
+    let text = std.text.from_utf8_slice(all.view_of()) catch { _ => return .None }
+    .Some(move text)
+}
+
+/// Temp file then rename, so a crash never leaves half a file. Runs on BloodView's render thread.
+fn write_file(dir: str, text: str) needs { Files } {
+    let tmp = c_path("$dir/pocket.json.tmp")
+    let fd = Files.creat(tmp.view_of(), 384u32)
+    if fd < 0i32 { return }
+    let bytes = std.bytes.of_str(text)
+    let sent = Files.write(fd, bytes.view_of())
+    let _ = Files.close(fd)
+    if sent != bytes.len().to_i64() { return }
+    let target = c_path("$dir/pocket.json")
+    let _ = Files.rename(tmp.view_of(), target.view_of())
+}
+
+fn save_file(mut m: Model) needs { Files } {
+    let entries: Vec<core.Entry> = []
+    for i in 0u64..m.entries.len() { entries.push(copy_entry(m.entries[i])) }
+    let text = std.json.encode(core.File { version: 1u64, entries: move entries })
+    write_file(m.dir, text)
+    m.dirty = false
+}
+
+/// The Activity's message: files dir, epoch day, minute of day, dark flag.
+fn start(mut m: Model, text: str) needs { Files } {
+    let parts = text.split("\n")
+    if parts.len() != 4u64 { return }
+    m.dir = parts[0u64].clone()
+    m.today = std.num.parse_i64(parts[1u64]) catch { _ => 0i64 }
+    m.minute = std.num.parse_u64(parts[2u64]) catch { _ => 0u64 }
+    m.dark = parts[3u64] == "1"
+    if !m.ready {
+        let loaded = false
+        if read_file("${m.dir}/pocket.json") is .Some(json) {
+            try {
+                let file = std.json.decode<core.File>(json)?
+                m.count = if file.entries.len() > 5000u64 { 10000u64 } else { 1000u64 }
+                for i in 0u64..file.entries.len() {
+                    if file.entries[i].id >= m.next_id { m.next_id = file.entries[i].id + 1u64 }
+                }
+                m.entries = std.mem.take(mut file.entries)
+                loaded = true
+            } catch {
+                _ => loaded = false
+            }
+        }
+        if !loaded { reseed(mut m, 1000u64) }
+        m.ready = true
+    }
+    layout(mut m)
+}
+
+@export("JNI_OnLoad")
+pub fn load(vm: u64, reserved: u64) -> i32 needs { Bridge } {
+    let _ = reserved
+    Bridge.register(vm)
 }
 
 @export("blood_android_open")
 pub fn open(snapshot: [u8]) -> u64 {
     let _ = snapshot
-    let state = State { surface: ui.android.Surface.new<Msg>(64u64, .Light) }
+    let state = State {
+        surface: ui.android.Surface.new<Msg>(2048u64, .Light),
+        model: Model { list: empty_list() },
+    }
     match std.hot.try_box_new<State>(move state) {
         .Ok(handle) => handle
         .Err(_) => 0u64
@@ -51,16 +570,46 @@ pub fn close(handle: u64) -> bool {
 pub fn event(
     handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64,
     reduce_motion: bool, text: [u8],
-) -> u32 needs { ui.WindowHost } {
+) -> u32 needs { ui.WindowHost, Log, Files } {
     let _ = reduce_motion
-    let _ = text
     let .Some(state) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     let ev = ui.engine.HostEvent { kind: kind, mods: mods, a: a, b: b, t_ns: now_ns }
-    ui.android.route_with(mut state.surface.inner.window, mut state.model, ev, draw, on)
+    if kind == ui.android.EV_EXTERNAL {
+        let message = std.text.from_utf8_slice(text) catch { _ => "" }
+        start(mut state.model, message)
+        state.surface.inner.window.invalidate()
+    } else if kind == ui.android.EV_EDGES {
+        if ui.android.Edges.decode(text) is .Some(edges) {
+            let all = edges.combined()
+            state.model.inset_top = all.top
+            state.model.inset_bottom = all.bottom
+            if state.model.ready { layout(mut state.model) }
+            state.surface.inner.window.invalidate()
+        }
+    } else {
+        if kind == ui.engine.EV_RESIZE {
+            state.model.width = a.to_f32() / 16.0
+            state.model.height = b.to_f32() / 16.0
+            if state.model.ready { layout(mut state.model) }
+        }
+        ui.android.route_with(mut state.surface.inner.window, mut state.model, ev, draw, on)
+        // The list is scrolled from the host event itself: in testing, a wheel handler on the
+        // list's container never moved it. `b` is content motion in 1/16 dp; flings arrive too.
+        if kind == ui.engine.EV_SCROLL && !state.model.sheet {
+            if state.model.list.scroll_by(0.0 - b.to_f32() / 16.0) { state.surface.inner.window.invalidate() }
+        }
+    }
     if kind == ui.engine.EV_TICK {
         state.surface.frame_with(state.model, handle, draw)
+        if state.model.ready && !state.model.grow {
+            state.model.grow = true
+            state.surface.inner.window.invalidate()
+            let _ = Log.write(4i32, c"Pocket", c"POCKET_READY")
+        }
     }
+    if state.model.dirty { save_file(mut state.model) }
     let flags = state.surface.requests(0u32, false)
+    if state.model.sheet { flags = flags | ui.android.REQ_BACK }
     let _ = std.hot.try_box_put<State>(handle, move state)
     flags
 }
@@ -72,5 +621,5 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
     0u64
 }
 
-/// Never called on Android. `blood build hello.main` needs an entry definition to name.
+/// Never called on Android. `blood build pocket.main` needs an entry definition to name.
 pub fn main() -> u8 { 0u8 }
