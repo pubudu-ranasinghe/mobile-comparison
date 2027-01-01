@@ -73,6 +73,7 @@ struct Model {
     next_id: u64 = 1u64
     dirty: bool = false
     ready: bool = false
+    scrolled: bool = false
 }
 
 struct State {
@@ -172,7 +173,10 @@ fn remove(mut m: Model, id: u64) {
 
 fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match msg {
-        .Scroll(dy) => { let _ = m.list.scroll_by(dy) }
+        .Scroll(dy) => {
+            let moved = m.list.scroll_by(dy)
+            m.scrolled = m.scrolled || moved
+        }
         .Open => {
             m.sheet = true
             m.amount = 0u64
@@ -352,28 +356,32 @@ fn draw_row(m: Model, c: Colors, i: u64, mut v: ui.View<Msg>) {
 }
 
 fn draw_sheet(m: Model, c: Colors, p: f32, mut v: ui.View<Msg>) {
-    let full = 540.0 + m.inset_bottom
+    let full = 504.0 + m.inset_bottom
     let scrim = v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.4 * std.num.clamp(p, 0.0, 1.0))), overlay: true })
     v.col("modal", ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Close)
-        v.rect("outside", ui.Box { h: .Fill })
+        // The panel keeps its full height and starts lower while closing, so it slides.
+        let tall = std.num.clamp(full * p, 0.0, full)
+        v.rect("outside", ui.Box { h: .Fixed(std.num.max<f32>(m.height - tall, 0.0)) })
         v.on_click(Msg.Close)
         let panel = v.style(ui.Style { bg: .Some(c.surface), radius: 28.0, clip_children: true })
-        let tall = std.num.clamp(full * p, 0.0, full + 28.0)
-        v.col("sheet", ui.Box { h: .Fixed(tall), gap: 12.0, pad: ui.Insets.all(20.0), style: panel }) { mut v =>
+        let pad = ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: 20.0 + m.inset_bottom }
+        v.col("sheet", ui.Box { h: .Fixed(full), gap: 12.0, pad: pad, style: panel }) { mut v =>
             v.col("amountbox", ui.Box { h: .Fixed(60.0), align: .Center, justify: .Center }) { mut v =>
                 label(mut v, "amount", core.money(m.amount), 48.0, ui.FACE_BOLD, c.text)
             }
             let chip = std.num.max<f32>((m.width - 40.0 - 16.0) / 3.0, 1.0)
-            for r in 0u64..2u64 {
-                v.row_at("chips", r, ui.Box { h: .Fixed(40.0), gap: 8.0 }) { mut v =>
-                    for k in 0u64..3u64 {
-                        let cat = r * 3u64 + k
-                        let on = m.cat == cat
-                        let fill = if on { category_color(cat) } else { c.chip }
-                        let fg = if on { hex(0xFFFFFFu32) } else { c.text }
-                        tile(mut v, "c$cat", core.category(cat), .Fixed(chip), 40.0, 15.0, ui.FACE_MEDIUM, fg, ui.Style { bg: .Some(fill), radius: 20.0 })
-                        v.on_click(Msg.Pick(cat))
+            v.col("chipbox", ui.Box { h: .Fixed(88.0), gap: 8.0 }) { mut v =>
+                for r in 0u64..2u64 {
+                    v.row_at("chips", r, ui.Box { h: .Fixed(40.0), gap: 8.0 }) { mut v =>
+                        for k in 0u64..3u64 {
+                            let cat = r * 3u64 + k
+                            let on = m.cat == cat
+                            let fill = if on { category_color(cat) } else { c.chip }
+                            let fg = if on { hex(0xFFFFFFu32) } else { c.text }
+                            tile(mut v, "c$cat", core.category(cat), .Fixed(chip), 40.0, 15.0, ui.FACE_MEDIUM, fg, ui.Style { bg: .Some(fill), radius: 20.0 })
+                            v.on_click(Msg.Pick(cat))
+                        }
                     }
                 }
             }
@@ -572,7 +580,9 @@ pub fn event(
             state.model.height = b.to_f32() / 16.0
             if state.model.ready { layout(mut state.model) }
         }
+        if kind == ui.engine.EV_SCROLL { let _ = Log.write(4i32, c"Pocket", c"scroll event") }
         ui.android.route_with(mut state.surface.inner.window, mut state.model, ev, draw, on)
+        if kind == ui.engine.EV_SCROLL && state.model.scrolled { let _ = Log.write(4i32, c"Pocket", c"list moved") }
     }
     if kind == ui.engine.EV_TICK {
         state.surface.frame_with(state.model, handle, draw)
