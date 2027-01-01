@@ -1,0 +1,80 @@
+name: iOS Swift
+on:
+  workflow_dispatch:
+  push:
+    paths: ["apps/ios-swift/**", ".github/workflows/ios-swift.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: ios-swift-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/ios-swift
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the shared spec's values
+        run: |
+          xcrun swiftc Pocket/Core.swift Checks/main.swift -o "$RUNNER_TEMP/check"
+          "$RUNNER_TEMP/check"
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Release archive (arm64, unsigned)
+        run: |
+          start=$(date +%s)
+          xcodebuild archive -project Pocket.xcodeproj -scheme Pocket -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/Pocket.xcarchive \
+            -derivedDataPath build/release ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -quiet
+          echo "BUILD_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+      - name: Measure size
+        run: |
+          app=build/Pocket.xcarchive/Products/Applications/Pocket.app
+          mkdir -p build/out/Payload
+          cp -R "$app" build/out/Payload/
+          (cd build/out && zip -qr -9 Pocket-unsigned.ipa Payload)
+          {
+            echo "### Pocket for iOS (Swift)"
+            echo "- $(xcodebuild -version | tr '\n' ' ')"
+            echo "- $(xcrun swiftc --version 2>/dev/null | head -1)"
+            echo "- App bundle, sum of file bytes: $(find "$app" -type f -exec stat -f %z {} + | awk '{s+=$1} END {print s}')"
+            echo "- Executable bytes: $(stat -f %z "$app/Pocket")"
+            echo "- Compressed unsigned IPA bytes: $(stat -f %z build/out/Pocket-unsigned.ipa)"
+            echo "- Architectures: $(lipo -archs "$app/Pocket")"
+            echo "- Clean release build seconds: $BUILD_SECONDS"
+            echo "- Lines of Swift in the app: $(cat Pocket/*.swift | wc -l | tr -d ' ')"
+          } | tee build/out/size.md >> "$GITHUB_STEP_SUMMARY"
+          cat build/out/size.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-ios-swift
+          path: |
+            apps/ios-swift/build/out/Pocket-unsigned.ipa
+            apps/ios-swift/build/out/size.md
+      - name: UI test and screenshots on a simulator
+        run: |
+          device="iPhone 17"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          status=0
+          for look in light dark; do
+            xcrun simctl ui "$device" appearance "$look"
+            xcrun simctl uninstall "$device" com.example.pocket.swift || true
+            xcodebuild test -project Pocket.xcodeproj -scheme Pocket \
+              -destination "platform=iOS Simulator,arch=arm64,name=$device" \
+              -derivedDataPath build/test -resultBundlePath "build/$look.xcresult" -quiet || status=1
+            # Failures and screenshots go to the log: artifacts can't be downloaded from cloud sessions.
+            python3 -I ci/report.py "$look"
+          done
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pocket-ios-swift-screenshots
+          path: apps/ios-swift/build/shots
+          if-no-files-found: warn
