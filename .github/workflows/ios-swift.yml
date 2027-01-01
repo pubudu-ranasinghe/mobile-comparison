@@ -61,15 +61,17 @@ jobs:
           device="iPhone 17"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
+          status=0
           for look in light dark; do
             xcrun simctl ui "$device" appearance "$look"
             xcrun simctl uninstall "$device" com.example.pocket.swift || true
             xcodebuild test -project Pocket.xcodeproj -scheme Pocket \
-              -destination "platform=iOS Simulator,name=$device" \
-              -derivedDataPath build/test -resultBundlePath "build/$look.xcresult" -quiet
-            xcrun xcresulttool export attachments --path "build/$look.xcresult" \
-              --output-path "build/shots/$look"
+              -destination "platform=iOS Simulator,arch=arm64,name=$device" \
+              -derivedDataPath build/test -resultBundlePath "build/$look.xcresult" -quiet || status=1
+            # Failures and screenshots go to the log: artifacts can't be downloaded from cloud sessions.
+            python3 -I ci/report.py "$look"
           done
+          exit $status
       - uses: actions/upload-artifact@v4
         if: always()
         with:
