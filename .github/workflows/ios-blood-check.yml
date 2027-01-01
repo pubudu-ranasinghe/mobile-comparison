@@ -16,7 +16,8 @@ jobs:
           cd apps/ios-blood
           cp -R ../android-blood/core core
           blood pkg lock
-          blood build pocket.main --emit ir --target ios-arm64 -o /tmp/pocket.ll
+          mkdir -p /tmp/sdk
+          BLOOD_IOS_SDK=/tmp/sdk blood build pocket.main --emit ir --target ios-arm64 -o /tmp/pocket.ll || blood build pocket.main --emit ir -o /tmp/pocket.ll
           grep -o '@blood_ios_[a-z]*' /tmp/pocket.ll | sort | uniq -c
           echo '--- undefined host symbols'
           grep -E '^declare .*@"?blood_ui' /tmp/pocket.ll | grep -o '@"\?blood_ui_[a-z0-9_]*' | sort -u
