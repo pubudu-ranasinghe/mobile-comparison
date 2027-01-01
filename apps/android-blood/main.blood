@@ -68,3 +68,6 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
     let _ = out
     0u64
 }
+
+/// Never called on Android. `blood build hello.main` needs an entry definition to name.
+pub fn main() -> u8 { 0u8 }
