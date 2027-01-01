@@ -57,7 +57,7 @@ jobs:
             adb shell am start -W -n com.example.pocket.blood/android.app.NativeActivity
             sleep 15
             adb exec-out screencap -p > shots/1-launch.png
-            adb shell input tap 140 303
+            adb shell input tap 140 408
             sleep 5
             adb exec-out screencap -p > shots/2-tap.png
             adb logcat -d > shots/logcat.txt
