@@ -33,8 +33,14 @@ row are written in TypeScript.
 
 | build | download size | APK |
 |---|---|---|
-| Android arm64, release with R8 | 7.9 MB (`bundletool get-size total`) | 21.8 MB, 8.0 MB gzipped |
-| iOS arm64 | see the workflow run summary | |
+| Android arm64, release with R8 | 8.0 MB (`bundletool get-size total`) | 22.3 MB, 8.1 MB gzipped |
+| iOS arm64, unsigned (Xcode 26.6) | 6.3 MB zipped IPA, not App Store thinned | 18.2 MiB app bundle |
+
+## Not checked yet
+
+Run on a software emulator (Android): launch, seed data, add and delete. Not checked:
+scrolling, the 10,000 row reseed, animation smoothness, dark mode and anything on iOS
+beyond the build.
 
 ## Gaps from the spec
 
